@@ -37,6 +37,9 @@ if st.session_state.page == "welcome":
     st.button("Sample size calculator", on_click=go, args=("sample",), use_container_width=True)
     st.button("Questionnaire reliability", on_click=go, args=("alpha",), use_container_width=True)
     st.button("⏱ Time study", on_click=go, args=("time",), use_container_width=True)
+    st.button("Break-even analysis", on_click=go, args=("breakeven",), use_container_width=True)
+    st.button("Demand forecasting", on_click=go, args=("forecast",), use_container_width=True)
+    st.button("NPV, IRR & payback", on_click=go, args=("npv",), use_container_width=True)
     st.stop()
 
 st.button("← Home", on_click=go, args=("welcome",))
@@ -152,6 +155,100 @@ if st.session_state.page == "time":
         result = pd.DataFrame(rows)
         st.table(result.style.format({c: "{:.2f}" for c in ["Observed", "Normal", "Standard"]}))
         st.metric("Total standard time", f"{result['Standard'].sum():.2f}")
+    st.stop()
+
+if st.session_state.page == "breakeven":
+    st.title("Break-even analysis")
+
+    fixed = st.number_input("Fixed cost per month (₱)", min_value=0.0, value=50000.0)
+    price = st.number_input("Selling price per unit (₱)", min_value=0.01, value=100.0)
+    variable = st.number_input("Variable cost per unit (₱)", min_value=0.0, value=60.0)
+
+    if price <= variable:
+        st.error("Price must be higher than variable cost, or you'll never break even.")
+        st.stop()
+
+    units = int(np.ceil(fixed / (price - variable)))
+    st.metric("Break-even units per month", f"{units:,}")
+    st.metric("Break-even sales", f"₱{units * price:,.2f}")
+
+    q = np.linspace(0, max(units * 2, 10), 100)
+    chart = pd.DataFrame({
+        "Units": q,
+        "Revenue": price * q,
+        "Total cost": fixed + variable * q,
+    })
+    st.line_chart(chart, x="Units", y=["Revenue", "Total cost"])
+    st.stop()    
+
+if st.session_state.page == "forecast":
+    st.title("Demand forecasting")
+    st.caption("Type past demand in order, oldest first.")
+
+    start = pd.DataFrame({"Demand": [100.0, 110, 120, 130, 140, 150]})
+    y = st.data_editor(start, num_rows="dynamic")["Demand"].dropna().to_numpy()
+
+    if len(y) < 4:
+        st.error("Enter at least 4 periods.")
+        st.stop()
+
+    w = st.number_input("Moving average periods", min_value=2, max_value=len(y) - 1, value=3)
+    ahead = st.number_input("Periods to forecast (trend)", min_value=1, max_value=24, value=3)
+
+    # moving average
+    past = np.array([y[i - w:i].mean() for i in range(w, len(y))])
+    mad_ma = np.abs(y[w:] - past).mean()
+
+    # trend line
+    t = np.arange(1, len(y) + 1)
+    res = stats.linregress(t, y)
+    mad_trend = np.abs(y - (res.intercept + res.slope * t)).mean()
+    future = res.intercept + res.slope * np.arange(len(y) + 1, len(y) + ahead + 1)
+
+    st.write(f"**Moving average**, next period: {y[-w:].mean():.2f} (MAD = {mad_ma:.2f})")
+    st.write(f"**Trend line**, Y = {res.intercept:.2f} + ({res.slope:.2f})t (MAD = {mad_trend:.2f})")
+    st.table(pd.DataFrame({"Period": range(len(y) + 1, len(y) + ahead + 1),
+                           "Trend forecast": [f"{v:.2f}" for v in future]}))
+    st.line_chart(pd.DataFrame({"Actual": pd.Series(y, index=t),
+                                "Forecast": pd.Series(future, index=range(len(y) + 1, len(y) + ahead + 1))}))
+    st.stop()    
+
+if st.session_state.page == "npv":
+    from scipy.optimize import brentq
+
+    st.title("NPV, IRR & payback")
+    invest = st.number_input("Initial investment (₱)", min_value=1.0, value=100000.0)
+    rate = st.number_input("Discount rate % per year", min_value=0.0, value=10.0) / 100
+
+    start = pd.DataFrame({"Net cash flow": [40000.0] * 5}, index=range(1, 6))
+    start.index.name = "Year"
+    flows = st.data_editor(start, num_rows="fixed")["Net cash flow"].fillna(0).to_numpy()
+
+    cash = np.concatenate([[-invest], flows])
+
+    def npv(r):
+        return sum(c / (1 + r) ** i for i, c in enumerate(cash))
+
+    st.metric("NPV", f"₱{npv(rate):,.2f}")
+
+    if npv(-0.99) * npv(10) < 0:
+        st.metric("IRR", f"{brentq(npv, -0.99, 10):.2%}")
+    else:
+        st.write("IRR: no single value found for these cash flows.")
+
+    total = -invest
+    payback = None
+    for year, c in enumerate(flows, start=1):
+        if total + c >= 0:
+            payback = year - 1 + (-total / c)
+            break
+        total += c
+    st.metric("Payback period", f"{payback:.2f} years" if payback else "Not recovered in 5 years")
+
+    if npv(rate) > 0:
+        st.success("NPV is positive: financially attractive at this discount rate.")
+    else:
+        st.warning("NPV is not positive: it doesn't beat your discount rate.")
     st.stop()
 
 # ---------- ANALYSIS PAGE ----------
