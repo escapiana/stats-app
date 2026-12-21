@@ -4,8 +4,8 @@ import pandas as pd
 import streamlit as st
 from scipy import stats
 
-TESTS = ["One-way ANOVA", "Two-sample t-test", "Paired t-test",
-         "Correlation & Regression", "Chi-square", "Control chart"]
+TESTS = ["One-way ANOVA", "Factorial ANOVA", "Two-sample t-test", "Paired t-test",
+         "Correlation & Regression", "Multiple Regression", "Chi-square", "Control chart"]
 
 
 def go(page, test=None):
@@ -23,23 +23,79 @@ def decision(p, alpha, yes, no):
     else:
         st.info(no)
 
+def word_button(title, items):
+    from io import BytesIO
+    from docx import Document
+    from docx.shared import Inches
+
+    doc = Document()
+    doc.add_heading(title, level=1)
+    for item in items:
+        if isinstance(item, str):
+            doc.add_paragraph(item)
+        elif isinstance(item, pd.DataFrame):
+            t = doc.add_table(rows=1, cols=len(item.columns))
+            t.style = "Light Shading"
+            for i, col in enumerate(item.columns):
+                t.rows[0].cells[i].text = str(col)
+            for row in item.to_dict("records"):
+                cells = t.add_row().cells
+                for i, (col, val) in enumerate(row.items()):
+                    if pd.isna(val):
+                        continue
+                    if col == "p":
+                        cells[i].text = fp(val)
+                    elif isinstance(val, float):
+                        cells[i].text = f"{val:.0f}" if val.is_integer() else f"{val:.3f}"
+                    else:
+                        cells[i].text = str(val)
+            doc.add_paragraph()
+        else:
+            picture = BytesIO()
+            item.savefig(picture, format="png", dpi=200)
+            picture.seek(0)
+            doc.add_picture(picture, width=Inches(5.5))
+
+    buffer = BytesIO()
+    doc.save(buffer)
+    st.download_button("📄 Download Word report", buffer.getvalue(),
+                       file_name=f"{title}.docx", on_click="ignore")
+
 
 if "page" not in st.session_state:
     go("welcome")
 
 # ---------- WELCOME PAGE ----------
 if st.session_state.page == "welcome":
-    st.title("Welcome to stats")
-    st.write("What would you like to do?")
-    left, right = st.columns(2)
-    left.button("Upload or input data", on_click=go, args=("analyze",), use_container_width=True)
-    right.button("Help me choose", on_click=go, args=("help",), use_container_width=True)
-    st.button("Sample size calculator", on_click=go, args=("sample",), use_container_width=True)
-    st.button("Questionnaire reliability", on_click=go, args=("alpha",), use_container_width=True)
-    st.button("⏱ Time study", on_click=go, args=("time",), use_container_width=True)
-    st.button("Break-even analysis", on_click=go, args=("breakeven",), use_container_width=True)
-    st.button("Demand forecasting", on_click=go, args=("forecast",), use_container_width=True)
-    st.button("NPV, IRR & payback", on_click=go, args=("npv",), use_container_width=True)
+    st.set_page_config(layout="wide")
+    st.title("welcome, jenna")
+    st.write("What are you working on?")
+
+    sections = {
+        "📚 Research / Thesis": [
+            ("Help me choose", "help", "Not sure which test to use? Start here."),
+            ("Upload or input data", "analyze", "Run ANOVA, t-test, correlation and more."),
+            ("Sample size calculator", "sample", "How many respondents you need."),
+            ("Questionnaire reliability", "alpha", "Check if your survey items are consistent."),
+        ],
+        "💰 Feasibility Study": [
+            ("Demand forecasting", "forecast", "Estimate future demand."),
+            ("Break-even analysis", "breakeven", "How many units to sell to cover costs."),
+            ("NPV, IRR & payback", "npv", "Is the investment worth it?"),
+        ],
+        "⏱️ IE Work Measurement": [
+            ("Time study", "time", "Get the standard time of a task."),
+        ],
+    }
+
+    columns = st.columns(3)
+
+    for column, (heading, tools) in zip(columns, sections.items()):
+            with column:
+                st.subheader(heading)
+                for label, page, note in tools:
+                    st.button(label, on_click=go, args=(page,), use_container_width=True)
+                    st.caption(note)
     st.stop()
 
 st.button("← Home", on_click=go, args=("welcome",))
@@ -95,6 +151,7 @@ if st.session_state.page == "sample":
 
         st.success(f"{n} per group ({n * k} total)")
         st.caption("Assumes a one-way ANOVA, alpha = 0.05, power = 0.80, equal group sizes.")
+    word_button("Sample size", [f"{kind}: n = {n} (per group, if comparing groups)"])
     st.stop()
 
 if st.session_state.page == "alpha":
@@ -125,6 +182,7 @@ if st.session_state.page == "alpha":
             st.success("Generally considered acceptable.")
         else:
             st.warning("Below the usual 0.70. Check for unclear or reverse-worded items.")
+        word_button("Reliability", [f"Cronbach's alpha = {a:.2f}, {k} items, {len(items)} respondents"])
     st.stop()
 
 if st.session_state.page == "time":
@@ -155,14 +213,19 @@ if st.session_state.page == "time":
         result = pd.DataFrame(rows)
         st.table(result.style.format({c: "{:.2f}" for c in ["Observed", "Normal", "Standard"]}))
         st.metric("Total standard time", f"{result['Standard'].sum():.2f}")
+        word_button("Time study", [result])
     st.stop()
 
 if st.session_state.page == "breakeven":
     st.title("Break-even analysis")
 
-    fixed = st.number_input("Fixed cost per month (₱)", min_value=0.0, value=50000.0)
-    price = st.number_input("Selling price per unit (₱)", min_value=0.01, value=100.0)
-    variable = st.number_input("Variable cost per unit (₱)", min_value=0.0, value=60.0)
+    fixed = st.number_input("Fixed cost per month (₱)", min_value=0.0, value=None)
+    price = st.number_input("Selling price per unit (₱)", min_value=0.01, value=None)
+    variable = st.number_input("Variable cost per unit (₱)", min_value=0.0, value=None)
+
+    if fixed is None or price is None or variable is None:
+        st.info("Fill in all three boxes to see the results.")
+        st.stop()
 
     if price <= variable:
         st.error("Price must be higher than variable cost, or you'll never break even.")
@@ -179,13 +242,14 @@ if st.session_state.page == "breakeven":
         "Total cost": fixed + variable * q,
     })
     st.line_chart(chart, x="Units", y=["Revenue", "Total cost"])
+    word_button("Break-even", [f"Break-even: {units} units, sales of ₱{units * price:,.2f}"])
     st.stop()    
 
 if st.session_state.page == "forecast":
     st.title("Demand forecasting")
     st.caption("Type past demand in order, oldest first.")
 
-    start = pd.DataFrame({"Demand": [100.0, 110, 120, 130, 140, 150]})
+    start = pd.DataFrame({"Demand": pd.Series([None] * 6, dtype="float")})
     y = st.data_editor(start, num_rows="dynamic")["Demand"].dropna().to_numpy()
 
     if len(y) < 4:
@@ -211,18 +275,26 @@ if st.session_state.page == "forecast":
                            "Trend forecast": [f"{v:.2f}" for v in future]}))
     st.line_chart(pd.DataFrame({"Actual": pd.Series(y, index=t),
                                 "Forecast": pd.Series(future, index=range(len(y) + 1, len(y) + ahead + 1))}))
+    word_button("Forecast", [pd.DataFrame({"Period": range(len(y) + 1, len(y) + ahead + 1), "Forecast": future})])
     st.stop()    
 
 if st.session_state.page == "npv":
     from scipy.optimize import brentq
 
     st.title("NPV, IRR & payback")
-    invest = st.number_input("Initial investment (₱)", min_value=1.0, value=100000.0)
-    rate = st.number_input("Discount rate % per year", min_value=0.0, value=10.0) / 100
+    invest = st.number_input("Initial investment (₱)", min_value=1.0, value=None)
+    rate_percent = st.number_input("Discount rate % per year", min_value=0.0, value=None)
 
-    start = pd.DataFrame({"Net cash flow": [40000.0] * 5}, index=range(1, 6))
+    start = pd.DataFrame({"Net cash flow": pd.Series([None] * 5, index=range(1, 6), dtype="float")})
     start.index.name = "Year"
-    flows = st.data_editor(start, num_rows="fixed")["Net cash flow"].fillna(0).to_numpy()
+    entries = st.data_editor(start, num_rows="fixed")["Net cash flow"]
+
+    if invest is None or rate_percent is None or entries.isna().any():
+        st.info("Fill in the investment, rate, and all 5 years. Use 0 if there's no cash flow.")
+        st.stop()
+
+    rate = rate_percent / 100
+    flows = entries.to_numpy()
 
     cash = np.concatenate([[-invest], flows])
 
@@ -249,6 +321,7 @@ if st.session_state.page == "npv":
         st.success("NPV is positive: financially attractive at this discount rate.")
     else:
         st.warning("NPV is not positive: it doesn't beat your discount rate.")
+    word_button("NPV", [f"NPV = ₱{npv(rate):,.2f}, payback (years) = {payback if payback else 'not recovered'}"])
     st.stop()
 
 # ---------- ANALYSIS PAGE ----------
@@ -257,17 +330,107 @@ test = st.selectbox("Which test?", TESTS, index=None, key="test", placeholder="P
 if test is None:
     st.stop()  # no table until a test is picked
 
-file = st.file_uploader("Upload Excel or CSV (or type below)", type=["xlsx", "csv"])
+if "version" not in st.session_state:
+    st.session_state.version = 0
+
+
+def clear():
+    st.session_state.version += 1
+
+
+v = st.session_state.version
+
+if test == "Factorial ANOVA":
+    from statsmodels.formula.api import ols
+    from statsmodels.stats.anova import anova_lm
+
+    file = st.file_uploader("Upload long-format Excel or CSV", type=["xlsx", "csv"], key=f"fact_file_{v}")
+    if not file:
+        st.stop()
+    raw = pd.read_csv(file) if file.name.lower().endswith(".csv") else pd.read_excel(file)
+
+    score = st.selectbox("Score column", raw.columns, index=len(raw.columns) - 1)
+    factors = st.multiselect("Factors (2 or 3)", [c for c in raw.columns if c != score], max_selections=3)
+    if len(factors) < 2 or not st.button("Run"):
+        st.stop()
+
+    d = raw[factors + [score]].dropna()
+    names = [f"f{i}" for i in range(len(factors))]
+    d.columns = names + ["y"]
+    d["y"] = pd.to_numeric(d["y"], errors="coerce")
+    d = d.dropna()
+    d[names] = d[names].astype(str)
+
+    cells = d.groupby(names).size()
+    if len(cells) < np.prod([d[n].nunique() for n in names]) or cells.min() < 2 or d["y"].nunique() < 2:
+        st.error("Every combination of groups needs at least 2 rows, and scores must vary.")
+        st.stop()
+
+    model = ols("y ~ " + " * ".join(f"C({n}, Sum)" for n in names), data=d).fit()
+    table = anova_lm(model, typ=3).drop("Intercept")
+    error = table.loc["Residual", "sum_sq"]
+    table["partial η²"] = table["sum_sq"] / (table["sum_sq"] + error)
+    table.loc["Residual", "partial η²"] = None
+
+    labels = []
+    for term in table.index:
+        for n, real in zip(names, factors):
+            term = term.replace(f"C({n}, Sum)", str(real))
+        labels.append(term.replace(":", " × "))
+    table.index = labels
+    table = table.rename(columns={"sum_sq": "SS", "F": "F", "PR(>F)": "p"})
+    st.table(table.style.format({"SS": "{:.2f}", "df": "{:.0f}", "F": "{:.2f}",
+                                 "p": fp, "partial η²": "{:.2f}"}, na_rep=""))
+
+    st.subheader("Interaction plot")
+    st.line_chart(d.groupby(names[:2])["y"].mean().unstack())
+    st.caption(f"Lines = {factors[1]}, x-axis = {factors[0]}. Non-parallel lines hint at an interaction.")
+    st.subheader("Group means and post-hoc (Tukey)")
+    df_error = table.loc["Residual", "df"]
+    mse = error / df_error
+
+    for n, real in zip(names, factors):
+        g = d.groupby(n)["y"].agg(["count", "mean", "std"])
+        st.write(f"**{real}**")
+        st.table(g.style.format({"mean": "{:.2f}", "std": "{:.2f}"}))
+
+        levels = list(g.index)
+        for i in range(len(levels)):
+            for j in range(i + 1, len(levels)):
+                a, b = g.loc[levels[i]], g.loc[levels[j]]
+                diff = a["mean"] - b["mean"]
+                se = np.sqrt(mse / 2 * (1 / a["count"] + 1 / b["count"]))
+                p = stats.studentized_range.sf(abs(diff) / se, len(levels), df_error)
+                st.write(f"{levels[i]} vs {levels[j]}: diff = {diff:.2f}, p = {fp(p)}")
+    word_button("Factorial ANOVA", [table.reset_index()])
+    st.stop()
+
+file = st.file_uploader("Upload Excel or CSV (or type below)", type=["xlsx", "csv"],  key=f"file_{v}")
 if file:
     data = pd.read_csv(file) if file.name.lower().endswith(".csv") else pd.read_excel(file)
+    if test == "One-way ANOVA" and st.checkbox("One row per person (long format)"):
+        group_col = st.selectbox("Group column", data.columns, index=1)
+        value_col = st.selectbox("Score column", data.columns, index=len(data.columns) - 1)
+        data = pd.DataFrame({str(g): pd.Series(rows[value_col].to_numpy())
+                         for g, rows in data.groupby(group_col)})
     start = data.apply(pd.to_numeric, errors="coerce").dropna(axis=1, how="all")
     start.columns = start.columns.astype(str)
 else:
-    k = st.number_input("Number of columns", min_value=1, max_value=26, value=3)
-    start = pd.DataFrame({chr(ord("A") + i): pd.Series([None] * 5, dtype="float")
-                          for i in range(k)})
+    k = st.number_input("Number of columns", min_value=1, max_value=26, value=3, key=f"k_{v}")
+    headers = [st.text_input(f"Name of column {i + 1}", chr(ord("A") + i), key=f"name_{v}_{i}")
+               for i in range(k)]
+    if len(set(headers)) < k:
+        st.error("Column names must be different.")
+        st.stop()
+    start = pd.DataFrame({h: pd.Series([None] * 5, dtype="float") for h in headers})
 
-table = st.data_editor(start, num_rows="dynamic")
+table = st.data_editor(start, num_rows="dynamic", key=f"table_{v}")
+left, right = st.columns(2)
+left.download_button("💾 Save data (CSV)",
+                     table.dropna(how="all").to_csv(index=False).encode("utf-8-sig"),
+                     file_name="my_data.csv", mime="text/csv",
+                     on_click="ignore", use_container_width=True)
+right.button("🗑️ Clear data", on_click=clear, use_container_width=True)
 names = list(table.columns)
 
 if not names or (test != "Control chart" and len(names) < 2):
@@ -283,9 +446,15 @@ if test == "Chi-square":
     picked = st.multiselect("Columns", names, default=names)
 elif test == "Control chart":
     col1 = st.selectbox("Column (values in time order)", names)
+elif test == "Multiple Regression":
+    y_col = st.selectbox("Dependent variable (Y)", names, index=len(names) - 1)
+    x_cols = st.multiselect("Independent variables (X)", [n for n in names if n != y_col])
+    new_x = {c: st.number_input(f"Predict using {c} =", value=0.0) for c in x_cols}
 elif test != "One-way ANOVA":
     col1 = st.selectbox("First column (X)", names)
     col2 = st.selectbox("Second column (Y)", names, index=1)
+if test == "Correlation & Regression":
+    x_new = st.number_input("Predict Y when X =", value=15.0)
 
 if not st.button(f"Run {test}", type="primary"):
     st.stop()
@@ -460,6 +629,32 @@ if test == "One-way ANOVA":
 
     st.download_button("📄 Download Word report", buffer.getvalue(),
                        file_name="anova_report.docx", on_click="ignore")
+elif test == "Multiple Regression":
+    import statsmodels.api as sm
+
+    data = table[x_cols + [y_col]].dropna()
+    if len(x_cols) < 2 or len(data) < len(x_cols) + 2:
+        st.error("Pick at least 2 X variables, with at least 2 more rows than X variables.")
+        st.stop()
+    X = sm.add_constant(data[x_cols], has_constant="add")
+    if data[y_col].nunique() < 2 or np.linalg.matrix_rank(X) < X.shape[1]:
+        st.error("Y must vary, and no X column can be constant or a copy of others.")
+        st.stop()
+    m = sm.OLS(data[y_col], X).fit()
+
+    equation = f"y' = {m.params['const']:.3f}"
+    for c in x_cols:
+        equation += f" {'+' if m.params[c] >= 0 else '−'} {abs(m.params[c]):.3f}({c})"
+    st.write(f"**{equation}**")
+
+    st.table(pd.DataFrame({"Coefficient": m.params, "p": m.pvalues}).style.format(
+        {"Coefficient": "{:.3f}", "p": fp}))
+    st.write(f"R² = {m.rsquared:.3f}, Adjusted R² = {m.rsquared_adj:.3f}")
+    st.write(f"F = {m.fvalue:.2f}, p = {fp(m.f_pvalue)}")
+
+    pred = m.params["const"] + sum(m.params[c] * new_x[c] for c in x_cols)
+    st.write(f"**Predicted {y_col} = {pred:.2f}**")
+    word_button("Multiple Regression", [equation, pd.DataFrame({"Coefficient": m.params, "p": m.pvalues}).reset_index(), f"R² = {m.rsquared:.3f}"])
 
 elif test == "Chi-square":
     counts = table[picked].dropna(how="all")
@@ -487,6 +682,7 @@ elif test == "Chi-square":
 
     st.subheader("Interpretation")
     st.code(report, language=None, wrap_lines=True)
+    word_button("Chi-square", [counts, report])
 
 elif test == "Control chart":
     y = table[col1].dropna().to_numpy()
@@ -499,6 +695,7 @@ elif test == "Control chart":
     st.line_chart(pd.DataFrame({"Value": y, "Mean": mean, "UCL": ucl, "LCL": lcl}))
     st.write(f"Mean = {mean:.2f}, UCL = {ucl:.2f}, LCL = {lcl:.2f}")
     st.write(f"Points outside limits: {int(((y > ucl) | (y < lcl)).sum())}")
+    word_button("Control chart", [f"Mean = {mean:.2f}, UCL = {ucl:.2f}, LCL = {lcl:.2f}"])
 
 else:
     if col1 == col2:
@@ -510,24 +707,48 @@ else:
         if len(pairs) < 3 or pairs[col1].nunique() < 2 or pairs[col2].nunique() < 2:
             st.error("Need at least 3 pairs, and values that vary.")
             st.stop()
-        res = stats.linregress(pairs[col1], pairs[col2])
-        st.write(f"r = {res.rvalue:.2f}, R² = {res.rvalue ** 2:.2f}, p = {fp(res.pvalue)}")
-        st.write(f"Equation: Y = {res.intercept:.2f} + ({res.slope:.2f})X")
-        st.scatter_chart(pairs, x=col1, y=col2)
-        
-        r = res.rvalue
-        p_text = "p < .001" if res.pvalue < 0.001 else "p = " + f"{res.pvalue:.3f}".lstrip("0")
-        word = "a" if res.pvalue < alpha else "no"
+        x, y = pairs[col1], pairs[col2]
+        n = len(pairs)
+        res = stats.linregress(x, y)
+        r, a, b = res.rvalue, res.intercept, res.slope
+        y_hat = a + b * x
+        se = np.sqrt(((y - y_hat) ** 2).sum() / (n - 2))
+
+        st.subheader("Solution table")
+        sol = pd.DataFrame({"x": x, "y": y, "xy": x * y, "x²": x ** 2, "y²": y ** 2,
+                            "y'": y_hat, "(y − y')²": (y - y_hat) ** 2})
+        sol.loc["Total"] = sol.sum()
+        st.dataframe(sol.style.format("{:.2f}"))
+
+        sx, sy, sxy = x.sum(), y.sum(), (x * y).sum()
+        sx2, sy2 = (x ** 2).sum(), (y ** 2).sum()
+
+        st.subheader("Correlation coefficient")
+        st.latex(rf"r=\frac{{{n}({sxy:.2f})-({sx:.2f})({sy:.2f})}}{{\sqrt{{[{n}({sx2:.2f})-({sx:.2f})^2][{n}({sy2:.2f})-({sy:.2f})^2]}}}}={r:.3f}")
+        strength = "strong" if abs(r) >= 0.7 else "moderate" if abs(r) >= 0.4 else "weak"
         direction = "positive" if r > 0 else "negative"
+        st.write(f"**{strength.title()} {direction}** linear relationship. p = {fp(res.pvalue)}")
+        decision(res.pvalue, alpha, "The correlation is significant.",
+                 "The correlation is not significant.")
 
-        report = (
-            f"A Pearson correlation showed {word} statistically significant linear "
-            f"relationship between {col1} and {col2}, r({len(pairs) - 2}) = {r:.2f}, "
-            f"{p_text}. The direction of the sample correlation was {direction}."
-        )
+        st.subheader("Regression line")
+        st.latex(rf"a=\frac{{({sy:.2f})({sx2:.2f})-({sx:.2f})({sxy:.2f})}}{{{n}({sx2:.2f})-({sx:.2f})^2}}={a:.3f}")
+        st.latex(rf"b=\frac{{{n}({sxy:.2f})-({sx:.2f})({sy:.2f})}}{{{n}({sx2:.2f})-({sx:.2f})^2}}={b:.3f}")
+        st.write(f"**y' = {a:.3f} + ({b:.3f})x**")
+        st.write(f"Prediction: when x = {x_new:g}, y' = {a + b * x_new:.3f}")
+        if x_new < x.min() or x_new > x.max():
+            st.warning("This is extrapolation (outside your data), so be careful.")
+        st.write(f"**Standard error of estimate** = {se:.2f}")
 
-        st.subheader("Interpretation")
-        st.code(report, language=None, wrap_lines=True)
+        fig, ax = plt.subplots()
+        ax.scatter(x, y)
+        line = np.array([x.min(), x.max()])
+        ax.plot(line, a + b * line)
+        ax.set_xlabel(col1)
+        ax.set_ylabel(col2)
+        st.pyplot(fig)
+        word_button("Correlation", [sol.reset_index(), f"r = {r:.3f}, p = {fp(res.pvalue)}, y' = {a:.3f} + ({b:.3f})x, standard error = {se:.2f}", fig])
+
     else:
         if test == "Paired t-test":
             if len(pairs) < 2 or (pairs[col1] - pairs[col2]).nunique() < 2:
@@ -566,3 +787,4 @@ else:
 
         st.subheader("Interpretation")
         st.code(report, language=None, wrap_lines=True)
+        word_button("T-test", [report])
